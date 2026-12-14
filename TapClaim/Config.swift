@@ -8,9 +8,10 @@ import Foundation
 enum AppConfig {
 
     // MARK: Supabase (the shared online database)
-    // Project Settings → API in the Supabase dashboard.
-    static let supabaseURL = URL(string: "https://YOUR-PROJECT-REF.supabase.co")!
-    static let supabaseAnonKey = "YOUR-SUPABASE-ANON-OR-PUBLISHABLE-KEY"
+    // Project Settings → API in the Supabase dashboard. The anon key is meant to be public:
+    // the database's row-level security rules decide what each user may read or change.
+    static let supabaseURL = URL(string: "https://vnwnwggyijfrmnjxujrr.supabase.co")!
+    static let supabaseAnonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZud253Z2d5aWpmcm1uanh1anJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNTI3MTUsImV4cCI6MjExMjgyODcxNX0.ayaExR9uDomobQNgOgTDguD_jnRkJPpntv6VbeL95FQ"
 
     static var isConfigured: Bool { !supabaseAnonKey.hasPrefix("YOUR-") }
 

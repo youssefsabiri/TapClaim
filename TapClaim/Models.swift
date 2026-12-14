@@ -104,12 +104,10 @@ struct DetectedBeacon: Identifiable, Equatable {
     /// 0–4 bars, like the phone's own signal icon.
     var bars: Int {
         if isStale { return 0 }
-        switch smoothedRSSI {
-        case -60...: return 4
-        case -70 ..< -60: return 3
-        case -80 ..< -70: return 2
-        default: return 1
-        }
+        if smoothedRSSI >= -60 { return 4 }
+        if smoothedRSSI >= -70 { return 3 }
+        if smoothedRSSI >= -80 { return 2 }
+        return 1
     }
 }
 
