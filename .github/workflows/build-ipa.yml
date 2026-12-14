@@ -1,0 +1,60 @@
+# Builds TapClaim on a free GitHub-hosted Mac and produces an unsigned TapClaim.ipa.
+# You then sign + install it from Windows with Sideloadly (it signs with your Apple ID).
+# Runs automatically on every upload/commit, or manually from the Actions tab ("Run workflow").
+
+name: Build TapClaim IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Use the newest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Show versions
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Build the app (unsigned)
+        run: |
+          # Works whether TapClaim.xcodeproj is at the top of the repo or one folder down.
+          PROJ=$(find . -maxdepth 3 -name "TapClaim.xcodeproj" -type d | head -1)
+          if [ -z "$PROJ" ]; then echo "::error::TapClaim.xcodeproj not found in the repository"; exit 1; fi
+          cd "$(dirname "$PROJ")"
+          xcodebuild \
+            -project TapClaim.xcodeproj \
+            -target TapClaim \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$GITHUB_WORKSPACE/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package as TapClaim.ipa
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/TapClaim.app Payload/
+          zip -qry TapClaim.ipa Payload
+          ls -lh TapClaim.ipa
+
+      - name: Upload TapClaim.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: TapClaim-ipa
+          path: TapClaim.ipa
+          retention-days: 30
