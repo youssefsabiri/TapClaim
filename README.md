@@ -50,6 +50,25 @@ Your name, phone, item counts, reminder setting (with **Change**), and **Log out
 
 ---
 
+## Apple Watch app
+
+A minimal version for the wrist, built into the same `.ipa` and using the same Supabase database.
+
+- **Login:** none on the watch. On the iPhone, go to **Profile → Apple Watch → Connect** and enter your password once.
+  - This happens automatically at login if the watch app is already installed.
+  - The iPhone creates a separate watch session and sends it over. Logging out on the iPhone logs out the watch too.
+- **Screens** (swipe up and down):
+  1. **Nearby:** tags with signal bars, distance and a NEAREST arrow.
+     - Tap an **Available** tag: dictate or scribble the food name, then pick **Today / +1 / +3 / +7 days**.
+     - Tap one of **your** tags to untag it (after a confirmation).
+  2. **My Food:** your items, soonest expiry first. Tap one to untag it.
+  3. **Me:** your name, item count and reminder setting (change it on the iPhone), and Log out of watch.
+- **Theft warning:** the same 10-second / −68 dBm rule as the phone, shown as a wrist tap plus a full-screen "Not yours!" alert.
+- **Reminders:** the iPhone's expiry notifications appear on the watch automatically when the phone is locked.
+- **How the watch finds tags:** watchOS has no iBeacon support, so each tag also sends an **Eddystone-UID** signal that the watch reads with Bluetooth.
+  - Set this up in NexBeacon Pro (Slot 3): Namespace `FDA50693A4E24FB1AFCF`, Instance `00000000000N` (N = tag number), ADV interval 10.
+  - Watch signal strength differs a little from the phone's, so distances are approximate.
+
 ## How it works
 
 | Part | Technology |
@@ -91,8 +110,8 @@ The Supabase project is `tapclaim` (region Singapore, `https://vnwnwggyijfrmnjxu
 
 | Tags | Minor | Config app | Status |
 |---|---|---|---|
-| Black Holyiot (motion) | 1, 2, 3 | NexBeacon Pro, password `holyiot8` | ✅ done: iBeacon, UUID above, Major 1, 1 s interval, RSSI at 1 m −55 dBm |
-| White Radioland B4 | 4 – 9 | RL Beacon Tool | To do: same UUID, Major 1, Minor 4–9, about 500–1000 ms interval |
+| Black Holyiot (motion) | 1, 2, 3 | NexBeacon Pro, password `holyiot8` | ✅ Slot 1 iBeacon (UUID above, Major 1, 1 s, −55 dBm at 1 m). Slot 2 Accelerometer. Slot 3 Eddystone-UID for the watch |
+| White Radioland B4 | 4 – 9 | RL Beacon Tool | To do: same UUID, Major 1, Minor 4–9, about 500–1000 ms interval. Add an Eddystone-UID slot for the watch if the tool offers it |
 
 ---
 

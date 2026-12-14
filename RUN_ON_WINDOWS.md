@@ -95,6 +95,16 @@ Sideloadly needs Apple's **website versions** of iTunes and iCloud to talk to yo
 
 ---
 
+## Stage 4b: Put TapClaim on the Apple Watch
+
+The watch app is inside the same `TapClaim.ipa`.
+
+1. Make sure the watch is **paired** with the iPhone, and turn on **Developer Mode on the watch**: **Settings → Privacy & Security → Developer Mode → On**, restart, then confirm. If the option isn't there, do step 2 first, then come back.
+2. After Sideloadly installs the iPhone app, open the **Watch** app on the iPhone → **My Watch** → scroll to **Available Apps** → **TapClaim → Install**.
+3. If TapClaim isn't listed, Sideloadly may have removed the watch app. Look in its log for *"Watch apps will be stripped"*. In that case use **WatchBridge** on Windows, or an Xcode Mac, to install the watch app. See the README.
+4. On the iPhone, go to **Profile → Apple Watch → Connect** and enter your password. The watch logs in by itself.
+5. On the watch, allow **Bluetooth** when asked.
+
 ## Stage 5: Every 7 days (or after changing the code)
 
 - **The app stopped opening?** Plug in the iPhone, open Sideloadly, choose the same `TapClaim.ipa` and the same Apple ID, then click **Start**. Your claims are kept, because it updates the existing app.
