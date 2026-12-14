@@ -1,68 +1,113 @@
 //
 //  ContentView.swift
-//  The tab bar (Nearby · My Food · Profile), plus the global theft warning popup.
+//  Decides which screen to show (launch → welcome → reminder setup → main app),
+//  and runs the background jobs of the main app: scanning, syncing, theft check,
+//  and keeping reminders up to date.
 //
 
 import SwiftUI
+import Combine
 
 struct ContentView: View {
-    @EnvironmentObject private var store: ClaimStore
+    @EnvironmentObject private var session: SessionStore
+
+    var body: some View {
+        Group {
+            switch session.phase {
+            case .launching: LaunchView()
+            case .signedOut: WelcomeView()
+            case .needsReminders: ReminderSetupView(isOnboarding: true)
+            case .ready: MainTabView()
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: session.phase)
+        .task { await session.start() }
+    }
+}
+
+struct LaunchView: View {
+    @EnvironmentObject private var session: SessionStore
+
+    var body: some View {
+        VStack(spacing: 20) {
+            LogoMark(size: 96)
+            if let error = session.launchError {
+                Text(error)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Color.secondary)
+                Button("Try again") { Task { await session.start() } }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .frame(maxWidth: 220)
+                Button("Log out") { Task { await session.signOut() } }
+                    .foregroundStyle(Color.tsinghua)
+            } else {
+                ProgressView().tint(Color.tsinghua)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .plumBackground()
+    }
+}
+
+struct MainTabView: View {
+    @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var claims: ClaimStore
     @EnvironmentObject private var scanner: BeaconScanner
     @EnvironmentObject private var theftGuard: TheftGuard
+    @Environment(\.scenePhase) private var scenePhase
 
-    @AppStorage(SettingsKey.currentUser) private var currentUser = TapClaimDefaults.demoUsers[0]
-    @AppStorage(SettingsKey.beaconUUID) private var beaconUUID = TapClaimDefaults.beaconUUID
-    @AppStorage(SettingsKey.majorFilter) private var majorFilter = TapClaimDefaults.fridgeMajor
-    @AppStorage(SettingsKey.demoMode) private var demoMode = false
-    @AppStorage(SettingsKey.theftThreshold) private var theftThreshold = TapClaimDefaults.theftThreshold
-    @AppStorage(SettingsKey.theftWarningsOn) private var theftWarningsOn = true
+    private let everySecond = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         TabView {
-            ScanView()
-                .tabItem { Label("Nearby", systemImage: "dot.radiowaves.left.and.right") }
-
+            FridgeView()
+                .tabItem { Label("Fridge", systemImage: "refrigerator") }
             MyFoodView()
-                .tabItem { Label("My Food", systemImage: "refrigerator") }
-                .badge(expiringSoonCount)
-
-            SettingsView()
+                .tabItem { Label("My Food", systemImage: "fork.knife") }
+                .badge(myClaims.filter { $0.daysLeft <= 1 }.count)
+            ProfileView()
                 .tabItem { Label("Profile", systemImage: "person.crop.circle") }
         }
-        .onAppear(perform: restartScanner)
-        .onChange(of: beaconUUID) { _, _ in restartScanner() }
-        .onChange(of: majorFilter) { _, _ in restartScanner() }
-        .onChange(of: demoMode) { _, _ in restartScanner() }
-        .onChange(of: currentUser) { _, _ in theftGuard.reset() }
-        // Every time the scanner publishes new signal strengths, run the ownership check.
-        .onChange(of: scanner.beacons) { _, newBeacons in
-            theftGuard.evaluate(beacons: newBeacons,
-                                store: store,
-                                currentUser: currentUser,
-                                threshold: theftThreshold,
-                                enabled: theftWarningsOn)
+        .tint(Color.tsinghua)
+        .onAppear {
+            scanner.start()
+            claims.startSyncing()
         }
-        .alert("Warning: This item belongs to someone else!",
-               isPresented: warningIsShown,
-               presenting: theftGuard.activeWarning) { _ in
-            Button("OK, I'll leave it", role: .cancel) { theftGuard.activeWarning = nil }
+        .onDisappear {
+            scanner.stop()
+            claims.reset()
+            theftGuard.reset()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                scanner.start()
+                claims.startSyncing()
+                Task { await claims.refresh(); await updateReminders() }
+            } else if phase == .background {
+                claims.stopSyncing()
+            }
+        }
+        .onReceive(everySecond) { _ in
+            theftGuard.evaluate(beacons: scanner.beacons, claims: claims.claims, me: session.userId)
+        }
+        // Keep this phone's reminders in step with the user's claims and settings.
+        .onChange(of: myClaims) { _, _ in Task { await updateReminders() } }
+        .onChange(of: session.profile) { _, _ in Task { await updateReminders() } }
+        .alert("This food belongs to someone else!",
+               isPresented: Binding(get: { theftGuard.warning != nil },
+                                    set: { if !$0 { theftGuard.warning = nil } }),
+               presenting: theftGuard.warning) { _ in
+            Button("OK, I'll put it back", role: .cancel) { theftGuard.warning = nil }
         } message: { warning in
-            Text("\(TagInfo(minor: warning.minor).name) (\(warning.foodName)) is claimed by \(warning.owner).\nSignal: \(warning.rssi) dBm – you are very close to it.")
+            Text("\"\(warning.foodName)\" on Tag \(warning.minor) has been claimed by another resident. Please leave it in the fridge.")
         }
     }
 
-    private var warningIsShown: Binding<Bool> {
-        Binding(get: { theftGuard.activeWarning != nil },
-                set: { if !$0 { theftGuard.activeWarning = nil } })
-    }
+    private var myClaims: [Claim] { claims.mine(session.userId) }
 
-    private var expiringSoonCount: Int {
-        store.items(ownedBy: currentUser).filter { $0.daysLeft <= 1 }.count
-    }
-
-    private func restartScanner() {
-        scanner.start(uuidString: beaconUUID,
-                      major: majorFilter == 0 ? nil : majorFilter,
-                      demo: demoMode)
+    private func updateReminders() async {
+        guard let profile = session.profile else { return }
+        await Reminders.reschedule(claims: myClaims, profile: profile)
     }
 }

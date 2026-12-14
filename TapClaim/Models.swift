@@ -1,89 +1,65 @@
 //
 //  Models.swift
-//  The plain data types used everywhere in the app.
+//  Data that comes from (and goes to) the Supabase database.
 //
 
 import Foundation
 import SwiftUI
 
-// MARK: - Default values (change these if your tags are set up differently)
+/// A user's profile row (table `profiles`). Only the user themself can read it.
+struct Profile: Codable, Equatable {
+    let id: UUID
+    var fullName: String?
+    var phone: String?
+    /// Days before the expiry date to send the reminder (0 = on the day).
+    var remindDaysBefore: Int
+    /// Time of day for reminders, in minutes after midnight (540 = 09:00).
+    var remindMinutes: Int
+    /// False until the user finishes the reminder step of sign-up.
+    var remindersSet: Bool
 
-enum TapClaimDefaults {
-    /// The iBeacon UUID all TapClaim tags broadcast (Slot 1 on the black Holyiot tags).
-    static let beaconUUID = "FDA50693-A4E2-4FB1-AFCF-C6EB07647825"
-    /// Major = which fridge. 1 = your floor's fridge.
-    static let fridgeMajor = 1
-    /// Signal stronger than this (e.g. -60 is stronger than -70) counts as "in your hand".
-    static let theftThreshold = -70
-    /// Fake users so you can demo the theft warning on ONE phone.
-    static let demoUsers = ["Youssef", "Melina", "Arda"]
-    /// "RSSI at 1m" configured on the black Holyiot tags (Slot 1 → Parameters).
-    static let rssiAtOneMetre = -55
-    /// Shelf names from the design deck's "Which shelf?" screen.
-    static let shelves = ["Shelf 1", "Shelf 2", "Shelf 3", "Drawer", "Door"]
-}
+    var firstName: String {
+        let name = (fullName ?? "").trimmingCharacters(in: .whitespaces)
+        return name.split(separator: " ").first.map(String.init) ?? "there"
+    }
 
-/// Keys used for @AppStorage (small settings saved on the phone).
-enum SettingsKey {
-    static let currentUser = "tapclaim.currentUser"
-    static let beaconUUID = "tapclaim.beaconUUID"
-    static let majorFilter = "tapclaim.majorFilter"
-    static let demoMode = "tapclaim.demoMode"
-    static let theftThreshold = "tapclaim.theftThreshold"
-    static let theftWarningsOn = "tapclaim.theftWarningsOn"
-}
+    var initials: String {
+        let parts = (fullName ?? "?").split(separator: " ").prefix(2)
+        return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
+    }
 
-// MARK: - Physical tags
-
-/// What we know about each physical tag, based on its Minor number.
-/// Minors 1–3 = black Holyiot tags (have an accelerometer).
-/// Minors 4–9 = white Radioland B4 tags (no accelerometer).
-struct TagInfo {
-    let minor: Int
-
-    var name: String { "Tag #\(minor)" }
-    var isBlack: Bool { (1...3).contains(minor) }
-
-    var model: String {
-        switch minor {
-        case 1...3: return "Black Holyiot · motion sensor"
-        case 4...9: return "White Radioland B4"
-        default: return "Unknown tag"
+    var reminderSummary: String {
+        let time = ReminderFormat.timeText(minutes: remindMinutes)
+        switch remindDaysBefore {
+        case 0: return "On the expiry day at \(time)"
+        case 1: return "1 day before, at \(time)"
+        case 7: return "1 week before, at \(time)"
+        default: return "\(remindDaysBefore) days before, at \(time)"
         }
     }
 }
 
-/// Small helper so you can pass a tag around (for sheets and navigation).
-struct TagRef: Identifiable, Hashable {
-    let minor: Int
-    var id: Int { minor }
-}
-
-// MARK: - A claimed food item
-
-struct ClaimedItem: Identifiable, Codable, Equatable {
-    var id: Int { minor }      // one tag = one item, so the Minor is the ID
-    let minor: Int
+/// One claimed tag (table `claims`). Everyone can see food + expiry, never the owner's name.
+struct Claim: Codable, Identifiable, Equatable {
+    var id: Int { tagMinor }
+    let tagMinor: Int
+    let ownerId: UUID
     var foodName: String
-    var expiryDate: Date
-    var owner: String
-    var sharedWith: [String]
-    var shelf: String
-    var claimedAt: Date
+    /// "yyyy-MM-dd"
+    var expiryDate: String
+    var claimedAt: String?
 
-    /// True if `user` is the owner or one of the people it's shared with.
-    func isOwned(by user: String) -> Bool {
-        let me = user.normalizedName
-        return owner.normalizedName == me || sharedWith.contains { $0.normalizedName == me }
-    }
+    var expiry: Date { DayFormat.date(from: expiryDate) ?? Date() }
 
-    /// Whole days until expiry (0 = today, negative = already expired).
+    /// Whole days until expiry: 0 = today, negative = expired.
     var daysLeft: Int {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        let expiry = calendar.startOfDay(for: expiryDate)
-        return calendar.dateComponents([.day], from: today, to: expiry).day ?? 0
+        let day = calendar.startOfDay(for: expiry)
+        return calendar.dateComponents([.day], from: today, to: day).day ?? 0
     }
+
+    var isExpired: Bool { daysLeft < 0 }
 
     var expiryText: String {
         switch daysLeft {
@@ -97,40 +73,65 @@ struct ClaimedItem: Identifiable, Codable, Equatable {
     var expiryColor: Color {
         if daysLeft < 0 { return .red }
         if daysLeft <= 1 { return .orange }
-        return .green
+        return .fresh
+    }
+
+    var expiryDateText: String {
+        expiry.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
     }
 }
 
-// MARK: - A tag the phone can currently hear
-
+/// A tag the phone can hear right now.
 struct DetectedBeacon: Identifiable, Equatable {
     var id: Int { minor }
-    let major: Int
     let minor: Int
-    /// Latest raw signal strength in dBm (closer to 0 = stronger = nearer).
     var rssi: Int
-    /// Averaged signal, so the UI and warnings don't jump around.
     var smoothedRSSI: Double
-    /// Apple's rough distance estimate in metres (-1 = unknown).
-    var accuracy: Double
-    var proximity: String
     var lastSeen: Date
-    /// True when we haven't heard this tag for a few seconds.
     var isStale: Bool = false
 
-    /// 0...1 for the signal-bars icon (-100 dBm = 0, -50 dBm = 1).
-    var signalLevel: Double { min(1, max(0, (smoothedRSSI + 100) / 50)) }
+    var distance: Double { AppConfig.distance(forRSSI: smoothedRSSI) }
 
     var distanceText: String {
-        if accuracy < 0 { return "distance ?" }
-        if accuracy < 1 { return String(format: "~%.1f m", accuracy) }
-        return String(format: "~%.0f m", accuracy)
+        if isStale { return "Out of range" }
+        let d = distance
+        if d < 0.5 { return "Right here" }
+        if d < 2 { return String(format: "≈ %.1f m", d) }
+        if d < 10 { return String(format: "≈ %.0f m", d) }
+        return "Far away"
+    }
+
+    /// 0–4 bars, like the phone's own signal icon.
+    var bars: Int {
+        if isStale { return 0 }
+        switch smoothedRSSI {
+        case -60...: return 4
+        case -70 ..< -60: return 3
+        case -80 ..< -70: return 2
+        default: return 1
+        }
     }
 }
 
-extension String {
-    /// "  Youssef " and "youssef" count as the same person.
-    var normalizedName: String {
-        trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+// MARK: - Date helpers
+
+enum DayFormat {
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func date(from string: String) -> Date? { formatter.date(from: string) }
+    static func string(from date: Date) -> String { formatter.string(from: date) }
+}
+
+enum ReminderFormat {
+    static func timeText(minutes: Int) -> String {
+        let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+        return date.formatted(date: .omitted, time: .shortened)
     }
 }

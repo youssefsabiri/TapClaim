@@ -1,92 +1,73 @@
 //
 //  ClaimStore.swift
-//  Keeps the list of claimed items and saves it in UserDefaults.
-//  (A real version would use a shared cloud database so every phone sees the same claims.)
+//  The shared list of claimed tags, kept in sync with Supabase.
+//  While the app is open it re-downloads the list every few seconds, so every
+//  phone sees new claims and untags almost immediately.
 //
 
 import Foundation
 
 @MainActor
 final class ClaimStore: ObservableObject {
-    /// Every claimed item on this phone, for every user.
-    @Published private(set) var items: [ClaimedItem] = []
+    /// Claimed tags by tag number. A tag that isn't here is available.
+    @Published private(set) var claims: [Int: Claim] = [:]
+    @Published private(set) var syncError: String?
 
-    private let storageKey = "tapclaim.claimedItems.v1"
-    private let defaults = UserDefaults.standard
+    private let api = SupabaseAPI.shared
+    private var pollTask: Task<Void, Never>?
 
-    init() {
-        load()
+    func claim(for minor: Int) -> Claim? { claims[minor] }
+
+    /// The user's own items, soonest expiry first.
+    func mine(_ userId: UUID?) -> [Claim] {
+        guard let userId else { return [] }
+        return claims.values
+            .filter { $0.ownerId == userId }
+            .sorted { $0.expiry < $1.expiry }
     }
 
-    // MARK: Reading
+    // MARK: Sync
 
-    /// The claim attached to a tag, or nil if the tag is available.
-    func item(for minor: Int) -> ClaimedItem? {
-        items.first { $0.minor == minor }
-    }
-
-    /// The items a user owns (or shares), soonest expiry first.
-    func items(ownedBy user: String) -> [ClaimedItem] {
-        items
-            .filter { $0.isOwned(by: user) }
-            .sorted { $0.expiryDate < $1.expiryDate }
-    }
-
-    // MARK: Changing
-
-    /// Tagging: link a tag (Minor) to a user and a food.
-    @discardableResult
-    func claim(minor: Int,
-               foodName: String,
-               expiryDate: Date,
-               owner: String,
-               sharedWith: [String],
-               shelf: String) -> ClaimedItem {
-        let item = ClaimedItem(minor: minor,
-                               foodName: foodName,
-                               expiryDate: expiryDate,
-                               owner: owner,
-                               sharedWith: sharedWith,
-                               shelf: shelf,
-                               claimedAt: Date())
-        items.removeAll { $0.minor == minor }
-        items.append(item)
-        save()
-        return item
-    }
-
-    /// Untagging: the tag goes back to the shared "available" pool.
-    func untag(minor: Int) {
-        items.removeAll { $0.minor == minor }
-        ExpiryReminders.cancel(minor: minor)
-        save()
-    }
-
-    /// Wipe every claim (Profile tab → Delete all claims).
-    func removeAll() {
-        for item in items { ExpiryReminders.cancel(minor: item.minor) }
-        items = []
-        save()
-    }
-
-    // MARK: Saving (UserDefaults stands in for a backend database)
-
-    private func load() {
-        guard let data = defaults.data(forKey: storageKey) else { return }
-        do {
-            items = try JSONDecoder().decode([ClaimedItem].self, from: data)
-        } catch {
-            print("TapClaim: could not read saved claims – starting empty. \(error)")
-            items = []
+    func startSyncing() {
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                try? await Task.sleep(nanoseconds: AppConfig.pollSeconds * 1_000_000_000)
+            }
         }
     }
 
-    private func save() {
+    func stopSyncing() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    func refresh() async {
         do {
-            let data = try JSONEncoder().encode(items)
-            defaults.set(data, forKey: storageKey)
+            let list = try await api.fetchClaims()
+            let byTag = Dictionary(list.map { ($0.tagMinor, $0) }, uniquingKeysWith: { first, _ in first })
+            if byTag != claims { claims = byTag }
+            syncError = nil
         } catch {
-            print("TapClaim: could not save claims. \(error)")
+            syncError = error.localizedDescription
         }
+    }
+
+    func reset() {
+        stopSyncing()
+        claims = [:]
+    }
+
+    // MARK: Tagging / untagging
+
+    func claim(minor: Int, foodName: String, expiry: Date) async throws {
+        let created = try await api.insertClaim(minor: minor, foodName: foodName, expiry: expiry)
+        claims[minor] = created
+    }
+
+    func untag(minor: Int) async throws {
+        try await api.deleteClaim(minor: minor)
+        claims[minor] = nil
     }
 }

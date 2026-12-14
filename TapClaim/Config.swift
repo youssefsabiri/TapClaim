@@ -1,0 +1,43 @@
+//
+//  Config.swift
+//  Every fixed setting of the TapClaim demo lives here.
+//
+
+import Foundation
+
+enum AppConfig {
+
+    // MARK: Supabase (the shared online database)
+    // Project Settings → API in the Supabase dashboard.
+    static let supabaseURL = URL(string: "https://YOUR-PROJECT-REF.supabase.co")!
+    static let supabaseAnonKey = "YOUR-SUPABASE-ANON-OR-PUBLISHABLE-KEY"
+
+    static var isConfigured: Bool { !supabaseAnonKey.hasPrefix("YOUR-") }
+
+    // MARK: The fridge's tags (one fridge in this demo)
+    static let beaconUUID = UUID(uuidString: "FDA50693-A4E2-4FB1-AFCF-C6EB07647825")!
+    static let fridgeMajor: UInt16 = 1
+
+    // MARK: Distance estimate
+    /// "RSSI at 1m" configured on the tags.
+    static let rssiAtOneMetre = -55.0
+    /// Indoor path-loss exponent, calibrated from our fridge test so that -68 dBm ≈ 2 m.
+    static let pathLossExponent = 4.3
+
+    /// Estimated distance in metres from a signal strength.
+    static func distance(forRSSI rssi: Double) -> Double {
+        pow(10, (rssiAtOneMetre - rssi) / (10 * pathLossExponent))
+    }
+
+    // MARK: Theft warning
+    /// Someone else's tag must be at least this strong (≈ within 2 m)...
+    static let theftRSSI = -68.0
+    /// ...without interruption for this long before the warning appears.
+    static let theftSeconds: TimeInterval = 10
+
+    // MARK: Sync & reminders
+    /// How often the app re-downloads claims while open (seconds).
+    static let pollSeconds: UInt64 = 5
+    /// Expired food: nag the owner every 12 hours until it is untagged.
+    static let expiredNagInterval: TimeInterval = 12 * 3600
+}

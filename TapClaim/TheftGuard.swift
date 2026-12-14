@@ -1,10 +1,9 @@
 //
 //  TheftGuard.swift
-//  Ownership check: if your phone is very close to a tag (strong signal) that belongs
-//  to someone else, show "Warning: This item belongs to someone else!".
-//
-//  To avoid spamming you, each tag warns once per "approach": it re-arms only after
-//  the signal has dropped back below the threshold (you put the item down / walked away).
+//  Theft warning: if this phone stays within ~2 m (signal ≥ -68 dBm) of SOMEONE ELSE's
+//  tag for 10 seconds without interruption, show "This food belongs to someone else".
+//  It never reveals the owner's name. Each tag warns once per approach: it re-arms
+//  after the phone has moved away.
 //
 
 import Foundation
@@ -13,55 +12,69 @@ import UIKit
 struct TheftWarning: Identifiable {
     let id = UUID()
     let minor: Int
-    let owner: String
     let foodName: String
-    let rssi: Int
 }
 
 @MainActor
 final class TheftGuard: ObservableObject {
-    @Published var activeWarning: TheftWarning?
+    @Published var warning: TheftWarning?
 
-    /// Tags that already warned and must move away before they can warn again.
-    private var disarmed: Set<Int> = []
-    /// How far (in dB) the signal must fall below the threshold before a tag re-arms.
-    private let rearmMargin = 5
+    /// When the phone first came close to each tag (continuous streak).
+    private var closeSince: [Int: Date] = [:]
+    /// Last moment each tag was close.
+    private var lastClose: [Int: Date] = [:]
+    /// Tags that already warned during the current approach.
+    private var warned: Set<Int> = []
+    /// Short dips in signal (shorter than this) don't break the 10-second streak.
+    private let allowedGap: TimeInterval = 2.5
 
-    func evaluate(beacons: [DetectedBeacon],
-                  store: ClaimStore,
-                  currentUser: String,
-                  threshold: Int,
-                  enabled: Bool) {
-        guard enabled else { return }
+    /// Run once per second.
+    func evaluate(beacons: [DetectedBeacon], claims: [Int: Claim], me: UUID?) {
+        guard let me else { return }
+        let now = Date()
 
         for beacon in beacons {
-            let signal = Int(beacon.smoothedRSSI.rounded())
-
-            // Re-arm tags that have moved away again.
-            if beacon.isStale || signal < threshold - rearmMargin {
-                disarmed.remove(beacon.minor)
+            let m = beacon.minor
+            guard let claim = claims[m], claim.ownerId != me else {
+                forget(m)
                 continue
             }
 
-            guard activeWarning == nil,                       // one popup at a time
-                  signal > threshold,                         // e.g. -62 > -70 → very close
-                  !disarmed.contains(beacon.minor),
-                  let item = store.item(for: beacon.minor),   // the tag is claimed...
-                  !item.isOwned(by: currentUser)              // ...by someone else
-            else { continue }
+            let isClose = !beacon.isStale && beacon.smoothedRSSI >= AppConfig.theftRSSI
+            let gapTooLong = lastClose[m].map { now.timeIntervalSince($0) > allowedGap } ?? true
 
-            disarmed.insert(beacon.minor)
-            activeWarning = TheftWarning(minor: beacon.minor,
-                                         owner: item.owner,
-                                         foodName: item.foodName,
-                                         rssi: beacon.rssi)
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)  // buzz
+            if isClose {
+                if gapTooLong {           // a new approach starts
+                    closeSince[m] = now
+                    warned.remove(m)
+                }
+                lastClose[m] = now
+            } else if gapTooLong {        // moved away
+                closeSince[m] = nil
+                warned.remove(m)
+            }
+
+            if let since = closeSince[m],
+               now.timeIntervalSince(since) >= AppConfig.theftSeconds,
+               !warned.contains(m),
+               warning == nil {
+                warned.insert(m)
+                warning = TheftWarning(minor: m, foodName: claim.foodName)
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
         }
     }
 
-    /// Forget everything (e.g. after switching user).
+    private func forget(_ minor: Int) {
+        closeSince[minor] = nil
+        lastClose[minor] = nil
+        warned.remove(minor)
+    }
+
     func reset() {
-        disarmed = []
-        activeWarning = nil
+        closeSince = [:]
+        lastClose = [:]
+        warned = []
+        warning = nil
     }
 }

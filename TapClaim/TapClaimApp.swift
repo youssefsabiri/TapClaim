@@ -1,12 +1,12 @@
 //
 //  TapClaimApp.swift
-//  TapClaim — smart tags for shared dorm fridges (HCI prototype)
+//  TapClaim — smart tags for shared dorm fridges (HCI prototype, Tsinghua University)
 //
-//  This is the app's entry point. It creates the three shared "brains" of the app
-//  once and hands them to every screen:
-//    • ClaimStore   – who claimed which tag (saved in UserDefaults)
-//    • BeaconScanner – finds nearby iBeacon tags with CoreLocation
-//    • TheftGuard   – decides when to show the "not yours!" warning
+//  Shared "brains" handed to every screen:
+//    • SessionStore  – sign up / log in / profile & reminder settings (Supabase)
+//    • ClaimStore    – which tag belongs to whom, synced between phones (Supabase)
+//    • BeaconScanner – finds nearby tags with CoreLocation (iBeacon)
+//    • TheftGuard    – warns when you hold someone else's food for 10 s
 //
 
 import SwiftUI
@@ -14,11 +14,11 @@ import UserNotifications
 
 @main
 struct TapClaimApp: App {
-    @StateObject private var store = ClaimStore()
+    @StateObject private var session = SessionStore()
+    @StateObject private var claims = ClaimStore()
     @StateObject private var scanner = BeaconScanner()
     @StateObject private var theftGuard = TheftGuard()
 
-    /// Lets expiry reminders show as a banner even while the app is open.
     private let notificationDelegate = NotificationDelegate()
 
     init() {
@@ -28,10 +28,12 @@ struct TapClaimApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environmentObject(store)
+                .environmentObject(session)
+                .environmentObject(claims)
                 .environmentObject(scanner)
                 .environmentObject(theftGuard)
-                .tint(.teal)
+                .tint(Color.tsinghua)
+                .preferredColorScheme(.light)
         }
     }
 }

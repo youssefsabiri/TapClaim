@@ -1,49 +1,31 @@
 //
 //  BeaconScanner.swift
-//  Finds nearby TapClaim tags using CoreLocation iBeacon *ranging*.
-//
-//  How it works:
-//   1. We tell iOS "look for iBeacons with this UUID (and Major = fridge number)".
-//   2. About once per second iOS calls us back with every matching tag it can hear,
-//      including its Minor (tag number) and RSSI (signal strength).
-//   3. We smooth the signal, remember when we last heard each tag, and publish a list
-//      that the screens show.
-//
-//  Note: iBeacon ranging does NOT work in the iOS Simulator. Turn on
-//  "Demo mode" (Profile tab) to get fake tags when testing without an iPhone.
+//  Finds the fridge's tags with CoreLocation iBeacon ranging (about once per second).
 //
 
 import Foundation
 import CoreLocation
 
-/// One raw reading copied out of a CLBeacon: (major, minor, rssi, accuracy, proximity).
-/// A plain tuple is used so it can safely move from the CoreLocation callback to the main thread.
-typealias BeaconReading = (major: Int, minor: Int, rssi: Int, accuracy: Double, proximity: Int)
+/// (minor, rssi) copied out of a CLBeacon so it can move safely to the main thread.
+typealias BeaconReading = (minor: Int, rssi: Int)
 
 @MainActor
 final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate {
 
-    // MARK: Published state (the UI watches these)
-
     /// Tags heard recently, sorted by tag number.
     @Published private(set) var beacons: [DetectedBeacon] = []
     @Published private(set) var authorization: CLAuthorizationStatus = .notDetermined
-    @Published private(set) var isScanning = false
-    @Published private(set) var isDemo = false
-    @Published private(set) var lastError: String?
-
-    // MARK: Private
+    @Published private(set) var problem: String?
 
     private let manager = CLLocationManager()
-    private var constraint: CLBeaconIdentityConstraint?
+    private let constraint = CLBeaconIdentityConstraint(uuid: AppConfig.beaconUUID, major: AppConfig.fridgeMajor)
+    private var isRanging = false
     private var waitingForPermission = false
     private var seen: [Int: DetectedBeacon] = [:]
     private var tickTask: Task<Void, Never>?
-    private var demoTargets: [Int: Double] = [:]
 
-    /// A tag not heard for this many seconds is shown as "out of range".
+    /// Not heard for this long → "Out of range"; after `removeAfter` it disappears.
     private let staleAfter: TimeInterval = 6
-    /// ...and removed from the list after this many seconds.
     private let removeAfter: TimeInterval = 30
 
     override init() {
@@ -52,79 +34,38 @@ final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate
         authorization = manager.authorizationStatus
     }
 
-    // MARK: Start / stop
+    var permissionDenied: Bool { authorization == .denied || authorization == .restricted }
 
-    /// Start looking for tags. Call again whenever the settings change.
-    /// - Parameters:
-    ///   - uuidString: the iBeacon UUID of your tags
-    ///   - major: fridge number to filter on, or nil for "any fridge"
-    ///   - demo: true = fake tags (for Simulator / no hardware)
-    func start(uuidString: String, major: Int?, demo: Bool) {
-        stop()
-        lastError = nil
-        isDemo = demo
-
-        if demo {
-            isScanning = true
-            startTicking()
-            return
-        }
-
-        let cleaned = uuidString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let uuid = UUID(uuidString: cleaned) else {
-            lastError = "The beacon UUID in Profile → Beacon settings is not valid."
-            return
-        }
-
-        if let major {
-            constraint = CLBeaconIdentityConstraint(uuid: uuid, major: CLBeaconMajorValue(major))
-        } else {
-            constraint = CLBeaconIdentityConstraint(uuid: uuid)
-        }
-
+    func start() {
+        guard !isRanging else { return }
         switch manager.authorizationStatus {
         case .notDetermined:
-            // First launch: iOS shows the "Allow location?" popup. We continue in
-            // locationManagerDidChangeAuthorization once the user answers.
             waitingForPermission = true
             manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
             beginRanging()
         default:
-            lastError = "Location access is off. TapClaim needs it to detect tags."
+            problem = "TapClaim needs Location access to find the tags on your food."
         }
     }
 
     func stop() {
-        if let constraint {
-            manager.stopRangingBeacons(satisfying: constraint)
-        }
-        constraint = nil
-        waitingForPermission = false
+        if isRanging { manager.stopRangingBeacons(satisfying: constraint) }
+        isRanging = false
         tickTask?.cancel()
         tickTask = nil
-        isScanning = false
-        seen = [:]
-        demoTargets = [:]
-        publish()
     }
 
     private func beginRanging() {
-        guard let constraint else { return }
         guard CLLocationManager.isRangingAvailable() else {
-            lastError = "This device can't detect iBeacons (the Simulator can't – use Demo mode)."
+            problem = "This device can't detect TapClaim tags."
             return
         }
-        if manager.accuracyAuthorization == .reducedAccuracy {
-            lastError = "Turn ON 'Precise Location' for TapClaim in iPhone Settings, or tags won't be found."
-        }
+        problem = manager.accuracyAuthorization == .reducedAccuracy
+            ? "Turn on Precise Location for TapClaim in Settings so it can find tags."
+            : nil
         manager.startRangingBeacons(satisfying: constraint)
-        isScanning = true
-        startTicking()
-    }
-
-    /// Runs once per second: marks old tags as out of range, and drives Demo mode.
-    private func startTicking() {
+        isRanging = true
         tickTask?.cancel()
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -135,7 +76,6 @@ final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func tick() {
-        if isDemo { simulateDemoTags() }
         let now = Date()
         for (minor, var beacon) in seen {
             let age = now.timeIntervalSince(beacon.lastSeen)
@@ -149,28 +89,19 @@ final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate
         publish()
     }
 
-    // MARK: Handling readings
-
     private func ingest(_ readings: [BeaconReading]) {
         let now = Date()
-        for r in readings where r.rssi != 0 {   // rssi 0 = iOS couldn't measure it this round
+        for r in readings where r.rssi != 0 {   // 0 = not measured this round
             if var beacon = seen[r.minor] {
                 beacon.rssi = r.rssi
-                // Exponential moving average: 60% old value + 40% new value.
-                beacon.smoothedRSSI = beacon.smoothedRSSI * 0.6 + Double(r.rssi) * 0.4
-                beacon.accuracy = r.accuracy
-                beacon.proximity = Self.proximityName(r.proximity)
+                // Smooth: 60% old value + 40% new reading, so numbers don't jump around.
+                beacon.smoothedRSSI = beacon.isStale ? Double(r.rssi) : beacon.smoothedRSSI * 0.6 + Double(r.rssi) * 0.4
                 beacon.lastSeen = now
                 beacon.isStale = false
                 seen[r.minor] = beacon
             } else {
-                seen[r.minor] = DetectedBeacon(major: r.major,
-                                               minor: r.minor,
-                                               rssi: r.rssi,
-                                               smoothedRSSI: Double(r.rssi),
-                                               accuracy: r.accuracy,
-                                               proximity: Self.proximityName(r.proximity),
-                                               lastSeen: now)
+                seen[r.minor] = DetectedBeacon(minor: r.minor, rssi: r.rssi,
+                                               smoothedRSSI: Double(r.rssi), lastSeen: now)
             }
         }
         publish()
@@ -181,37 +112,7 @@ final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate
         if sorted != beacons { beacons = sorted }
     }
 
-    private static func proximityName(_ raw: Int) -> String {
-        switch CLProximity(rawValue: raw) {
-        case .immediate: return "Immediate"
-        case .near: return "Near"
-        case .far: return "Far"
-        default: return "Unknown"
-        }
-    }
-
-    // MARK: Demo mode (fake tags 1–5 whose signal drifts up and down)
-
-    private func simulateDemoTags() {
-        var readings: [BeaconReading] = []
-        for minor in 1...5 {
-            if demoTargets[minor] == nil || Int.random(in: 0..<7) == 0 {
-                demoTargets[minor] = Double.random(in: -92 ... -50)
-            }
-            let target = demoTargets[minor] ?? -80
-            let current = Double(seen[minor]?.rssi ?? -85)
-            let next = current + (target - current) * 0.35 + Double.random(in: -3...3)
-            let rssi = Int(next.rounded())
-            let metres = pow(10, (Double(TapClaimDefaults.rssiAtOneMetre) - next) / 20)   // path-loss estimate
-            let proximity = rssi > -55 ? 1 : (rssi > -75 ? 2 : 3)
-            readings.append((major: 1, minor: minor, rssi: rssi, accuracy: metres, proximity: proximity))
-        }
-        ingest(readings)
-    }
-
     // MARK: CLLocationManagerDelegate
-    // iOS calls these. They are `nonisolated`, so we copy the values we need and
-    // hop to the main thread before touching any @Published property.
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
@@ -224,9 +125,7 @@ final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate
                     self.beginRanging()
                 }
             case .denied, .restricted:
-                if !self.isDemo {
-                    self.lastError = "Location access is off. TapClaim needs it to detect tags."
-                }
+                self.problem = "TapClaim needs Location access to find the tags on your food."
             default:
                 break
             }
@@ -236,24 +135,15 @@ final class BeaconScanner: NSObject, ObservableObject, CLLocationManagerDelegate
     nonisolated func locationManager(_ manager: CLLocationManager,
                                      didRange beacons: [CLBeacon],
                                      satisfying beaconConstraint: CLBeaconIdentityConstraint) {
-        let readings: [BeaconReading] = beacons.map {
-            (major: $0.major.intValue,
-             minor: $0.minor.intValue,
-             rssi: $0.rssi,
-             accuracy: $0.accuracy,
-             proximity: $0.proximity.rawValue)
-        }
-        Task { @MainActor in
-            self.ingest(readings)
-        }
+        let readings: [BeaconReading] = beacons.map { (minor: $0.minor.intValue, rssi: $0.rssi) }
+        Task { @MainActor in self.ingest(readings) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager,
                                      didFailRangingFor beaconConstraint: CLBeaconIdentityConstraint,
                                      error: Error) {
-        let message = error.localizedDescription
         Task { @MainActor in
-            self.lastError = "Scanning failed: \(message)"
+            self.problem = "Couldn't scan for tags. Make sure Bluetooth is on."
         }
     }
 }
