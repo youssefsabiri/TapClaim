@@ -98,6 +98,30 @@ final class SupabaseAPI {
         setSession(newSession)
     }
 
+    /// Logs in a SECOND, independent session for another device (the Apple Watch),
+    /// without touching this device's own login. Each device then renews its own token.
+    func signInForAnotherDevice(phone: String, password: String) async throws -> AuthSession {
+        struct Body: Encodable { let email: String; let password: String }
+        let body = Body(email: Self.loginName(forPhone: phone), password: password)
+        let data = try await request("POST", "auth/v1/token",
+                                     query: [URLQueryItem(name: "grant_type", value: "password")],
+                                     body: try encoder.encode(body), authorized: false)
+        guard let newSession = try decoder.decode(TokenResponse.self, from: data).session else {
+            throw APIError.message("Login failed. Please try again.")
+        }
+        return newSession
+    }
+
+    /// Used by the watch: take over a session that the iPhone created for it.
+    func adopt(_ newSession: AuthSession) {
+        setSession(newSession)
+    }
+
+    /// Forget the login on this device only (no server call).
+    func forgetSession() {
+        setSession(nil)
+    }
+
     func signOut() async {
         if session != nil {
             _ = try? await request("POST", "auth/v1/logout", allowRefresh: false)

@@ -18,6 +18,7 @@ struct TapClaimApp: App {
     @StateObject private var claims = ClaimStore()
     @StateObject private var scanner = BeaconScanner()
     @StateObject private var theftGuard = TheftGuard()
+    @StateObject private var watchLink = WatchLink.shared
 
     private let notificationDelegate = NotificationDelegate()
 
@@ -32,6 +33,7 @@ struct TapClaimApp: App {
                 .environmentObject(claims)
                 .environmentObject(scanner)
                 .environmentObject(theftGuard)
+                .environmentObject(watchLink)
                 .tint(Color.tsinghua)
                 .preferredColorScheme(.light)
         }

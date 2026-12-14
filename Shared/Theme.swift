@@ -14,6 +14,8 @@ extension Color {
     static let plum = Color(red: 245 / 255, green: 237 / 255, blue: 247 / 255)
     /// Plum for chips and soft fills #E9D8EE
     static let plumSoft = Color(red: 233 / 255, green: 216 / 255, blue: 238 / 255)
+    /// Lighter purple that stays readable on the watch's black background #C79BD1
+    static let tsinghuaLight = Color(red: 199 / 255, green: 155 / 255, blue: 209 / 255)
     /// "Yours" blue
     static let mine = Color(red: 0.16, green: 0.42, blue: 0.93)
     static let fresh = Color(red: 0.13, green: 0.62, blue: 0.36)

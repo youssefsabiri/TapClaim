@@ -11,6 +11,9 @@ on:
 jobs:
   build:
     runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 30
 
     steps:
@@ -35,20 +38,26 @@ jobs:
           cd "$(dirname "$PROJ")"
           xcodebuild \
             -project TapClaim.xcodeproj \
-            -target TapClaim \
+            -scheme TapClaim \
             -configuration Release \
-            -sdk iphoneos \
-            SYMROOT="$GITHUB_WORKSPACE/build" \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "$GITHUB_WORKSPACE/build" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee "$GITHUB_WORKSPACE/xcodebuild.log"
+          exit ${PIPESTATUS[0]}
+
+      - name: Show compiler errors
+        if: failure()
+        run: grep -E "error:" "$GITHUB_WORKSPACE/xcodebuild.log" | sort -u | head -50 || true
 
       - name: Package as TapClaim.ipa
         run: |
           cd "$GITHUB_WORKSPACE"
           mkdir -p Payload
-          cp -R build/Release-iphoneos/TapClaim.app Payload/
+          cp -R build/Build/Products/Release-iphoneos/TapClaim.app Payload/
+          echo "Watch app inside:"; ls Payload/TapClaim.app/Watch || echo "(none)"
           zip -qry TapClaim.ipa Payload
           ls -lh TapClaim.ipa
 

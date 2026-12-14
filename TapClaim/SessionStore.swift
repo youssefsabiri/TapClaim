@@ -54,12 +54,14 @@ final class SessionStore: ObservableObject {
 
     func signUp(fullName: String, phone: String, password: String) async throws {
         try await api.signUp(phone: phone, password: password, fullName: fullName)
+        await linkWatchIfPossible(phone: phone, password: password)
         await loadProfile()
         if let launchError { throw APIError.message(launchError) }
     }
 
     func logIn(phone: String, password: String) async throws {
         try await api.signIn(phone: phone, password: password)
+        await linkWatchIfPossible(phone: phone, password: password)
         await loadProfile()
         if let launchError { throw APIError.message(launchError) }
     }
@@ -70,7 +72,15 @@ final class SessionStore: ObservableObject {
         _ = await Reminders.requestPermission()
     }
 
+    /// If an Apple Watch with TapClaim is paired, log it in too (silently skipped otherwise).
+    private func linkWatchIfPossible(phone: String, password: String) async {
+        let link = WatchLink.shared
+        guard link.canLink else { return }
+        try? await link.link(phone: phone, password: password)
+    }
+
     func signOut() async {
+        WatchLink.shared.unlink()
         await api.signOut()
         Reminders.removeAll()
         profile = nil

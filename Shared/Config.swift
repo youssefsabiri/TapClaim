@@ -19,6 +19,10 @@ enum AppConfig {
     static let beaconUUID = UUID(uuidString: "FDA50693-A4E2-4FB1-AFCF-C6EB07647825")!
     static let fridgeMajor: UInt16 = 1
 
+    /// Apple Watch can't read iBeacon, so tags also send an Eddystone-UID signal (Slot 3):
+    /// Namespace = first 10 bytes of the iBeacon UUID, Instance = tag number (e.g. 000000000001).
+    static let eddystoneNamespace: [UInt8] = [0xFD, 0xA5, 0x06, 0x93, 0xA4, 0xE2, 0x4F, 0xB1, 0xAF, 0xCF]
+
     // MARK: Distance estimate
     /// "RSSI at 1m" configured on the tags.
     static let rssiAtOneMetre = -55.0

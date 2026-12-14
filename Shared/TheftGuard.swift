@@ -7,7 +7,11 @@
 //
 
 import Foundation
+#if os(watchOS)
+import WatchKit
+#else
 import UIKit
+#endif
 
 struct TheftWarning: Identifiable {
     let id = UUID()
@@ -60,7 +64,11 @@ final class TheftGuard: ObservableObject {
                warning == nil {
                 warned.insert(m)
                 warning = TheftWarning(minor: m, foodName: claim.foodName)
+                #if os(watchOS)
+                WKInterfaceDevice.current().play(.notification)
+                #else
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                #endif
             }
         }
     }
