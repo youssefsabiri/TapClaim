@@ -38,14 +38,28 @@ Shows every tag your phone can hear, each with **signal bars** (green / orange /
 - **After expiry:** starting the day after the expiry date, a reminder **every 12 hours** urging the owner to throw the food away and untag it. This continues until it is untagged.
 - Reminders are refreshed every time the app opens or a claim changes.
 
-### 5. Theft warning
-If your phone stays **within about 2 m (signal at least −68 dBm) of someone else's tag for 10 continuous seconds**:
-- the phone vibrates;
-- a popup says **"This food belongs to someone else!"**, without naming the owner.
+### 5. Claiming by voice
+Tap an available tag and just say it, e.g. *"Greek yogurt, expires Friday"* or *"Leftover rice in 3 days"* (English).
 
-Short signal dips (under 2.5 s) don't reset the 10 seconds. Each tag warns once per approach, and re-arms after you walk away.
+- **Understood date phrases:** today, tonight, tomorrow, the day after tomorrow, in N days or weeks, next week, weekdays, and dates like "December 20".
+- **Before saving,** a confirmation card shows the food and date. Then tap **Claim**, **Say again** or **Edit**.
+- **Fallbacks:**
+  - Nothing heard, or the food name missed → **Try again** or **Type instead**.
+  - Food heard but no date → quick date buttons.
+  - Microphone or speech permission refused → the typing form.
+- **iPhone:** uses on-device speech recognition where supported (works offline).
+- **Watch:** uses the watch's own dictation, with Scribble and the keyboard as backups, then the same confirmation step.
 
-### 6. Profile tab
+### 6. "Picked up" nudge + owner alert (theft)
+Standing near the fridge is normal and no longer triggers anything. The check now looks for **holding**: someone else's tag within about 30–40 cm (signal −46 dBm or stronger) for **3 seconds**.
+- **The person holding it** gets a gentle nudge: *"This belongs to another resident … if you picked it up by mistake, please put it back."*
+- **The owner** is told privately: *"Someone picked up your Greek yogurt (Tag 1) at 14:02"*. This appears as a banner on the Fridge and My Food tabs (iPhone notification or wrist tap), with **Got it** to dismiss. No names are shown in either direction.
+- **Limits:**
+  - Owners see alerts while their app is open or the next time they open it. Instant push to a closed app needs a paid Apple account.
+  - Only people running TapClaim can trigger the check.
+  - The tags' motion sensor isn't used yet.
+
+### 7. Profile tab
 Your name, phone, item counts, reminder setting (with **Change**), and **Log out**. No technical settings.
 
 ---
