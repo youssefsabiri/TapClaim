@@ -5,7 +5,7 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.tapclaim.youssef.demo</string>
+	<string>$(TAPCLAIM_BUNDLE_ID)</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>TapClaim uses Bluetooth to find the tags on food in the shared fridge.</string>
 </dict>
