@@ -64,6 +64,13 @@ Your name, phone, item counts, reminder setting (with **Change**), and **Log out
 
 ---
 
+## Sharing and food-waste features
+
+- **Shared items.** From an item's ••• menu in *My Food*, the owner can share it with a housemate by phone number. The item then shows up in both people's *My Food*, either of them can untag it, and holding it never triggers the "belongs to someone else" warning for a co-owner.
+- **Free to take.** The owner can offer an item free to the floor. It shows as *Free on your floor* on everyone's Fridge tab, with a **Take** button. Taking it frees the tag, logs the item as *shared* for the owner and tells them privately ("Your free … found a home").
+- **Use-it-up recipes.** Items that expire within 2 days get simple dorm recipes (microwave or kettle friendly) in *My Food*, matched by keywords in the food name.
+- **Weekly waste and savings summary.** When you untag, you say "I ate it" or "I threw it away". The Profile tab shows a private weekly summary (eaten / shared / wasted, a rough ¥ estimate, and the last 4 weeks). Only you can see it. There are no penalties.
+
 ## Apple Watch app
 
 A minimal version for the wrist, built into the same `.ipa` and using the same Supabase database.

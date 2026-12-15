@@ -83,3 +83,86 @@ create policy "report a pickup of someone else's item" on public.claim_alerts fo
 create policy "owners read their alerts" on public.claim_alerts for select to authenticated using (owner_id = (select auth.uid()));
 create policy "owners mark alerts seen" on public.claim_alerts for update to authenticated
   using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()));
+
+-- =====================================================================
+-- v3: shared items, free-to-take, food log (waste & savings summary)
+-- =====================================================================
+
+alter table public.claims add column if not exists is_free boolean not null default false;
+alter table public.claim_alerts add column if not exists kind text not null default 'pickup'
+  check (kind in ('pickup', 'taken_free'));
+
+create table if not exists public.claim_shares (
+  tag_minor    integer not null references public.claims(tag_minor) on delete cascade,
+  user_id      uuid    not null references public.profiles(id) on delete cascade,
+  display_name text,
+  created_at   timestamptz not null default now(),
+  primary key (tag_minor, user_id)
+);
+alter table public.claim_shares enable row level security;
+
+create table if not exists public.food_log (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  food_name   text not null,
+  outcome     text not null check (outcome in ('eaten', 'wasted', 'shared')),
+  expiry_date date,
+  logged_at   timestamptz not null default now()
+);
+alter table public.food_log enable row level security;
+
+-- Co-owners may untag too.
+drop policy if exists "untag own claims" on public.claims;
+drop policy if exists "untag own or shared claims" on public.claims;
+create policy "untag own or shared claims" on public.claims for delete to authenticated
+  using (owner_id = (select auth.uid())
+         or exists (select 1 from public.claim_shares s
+                    where s.tag_minor = claims.tag_minor and s.user_id = (select auth.uid())));
+
+create policy "see own shares or shares of own claims" on public.claim_shares for select to authenticated
+  using (user_id = (select auth.uid())
+         or exists (select 1 from public.claims c
+                    where c.tag_minor = claim_shares.tag_minor and c.owner_id = (select auth.uid())));
+create policy "owner removes a share" on public.claim_shares for delete to authenticated
+  using (exists (select 1 from public.claims c
+                 where c.tag_minor = claim_shares.tag_minor and c.owner_id = (select auth.uid())));
+
+create policy "read own food log"  on public.food_log for select to authenticated using (user_id = (select auth.uid()));
+create policy "write own food log" on public.food_log for insert to authenticated with check (user_id = (select auth.uid()));
+
+-- Share an item with another resident by phone number (owner only).
+create or replace function public.share_claim(p_tag integer, p_phone text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_id uuid; v_name text;
+begin
+  if not exists (select 1 from public.claims where tag_minor = p_tag and owner_id = auth.uid()) then
+    raise exception 'Only the owner can share this item.';
+  end if;
+  select id, full_name into v_id, v_name from public.profiles where phone = p_phone;
+  if v_id is null then raise exception 'No TapClaim account uses that phone number.'; end if;
+  if v_id = auth.uid() then raise exception 'That is your own phone number.'; end if;
+  insert into public.claim_shares (tag_minor, user_id, display_name) values (p_tag, v_id, v_name)
+  on conflict (tag_minor, user_id) do nothing;
+  return v_name;
+end; $$;
+
+-- Take an item offered free: logs "shared" for the owner, tells them, frees the tag.
+create or replace function public.take_free_item(p_tag integer)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_claim public.claims%rowtype;
+begin
+  select * into v_claim from public.claims where tag_minor = p_tag and is_free for update;
+  if not found then raise exception 'This item is no longer free to take.'; end if;
+  if v_claim.owner_id = auth.uid() then raise exception 'This is your own item.'; end if;
+  insert into public.food_log (user_id, food_name, outcome, expiry_date)
+  values (v_claim.owner_id, v_claim.food_name, 'shared', v_claim.expiry_date);
+  insert into public.claim_alerts (tag_minor, owner_id, food_name, reporter_id, kind)
+  values (p_tag, v_claim.owner_id, v_claim.food_name, auth.uid(), 'taken_free');
+  delete from public.claims where tag_minor = p_tag;
+  return v_claim.food_name;
+end; $$;
+
+revoke execute on function public.share_claim(integer, text) from public, anon;
+revoke execute on function public.take_free_item(integer) from public, anon;
+grant execute on function public.share_claim(integer, text) to authenticated;
+grant execute on function public.take_free_item(integer) to authenticated;
