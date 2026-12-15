@@ -92,7 +92,8 @@ struct MainTabView: View {
             }
         }
         .onReceive(everySecond) { _ in
-            theftGuard.evaluate(beacons: scanner.beacons, claims: claims.claims, me: session.userId)
+            theftGuard.evaluate(beacons: scanner.beacons, claims: claims.claims, me: session.userId,
+                                sharedWithMe: claims.sharedWithMe)
         }
         // Keep this phone's reminders in step with the user's claims and settings.
         .onChange(of: myClaims) { _, _ in Task { await updateReminders() } }
@@ -102,8 +103,8 @@ struct MainTabView: View {
             for alert in claims.takeUnannouncedAlerts() {
                 Task {
                     await Reminders.notifyNow(id: "\(alert.id)",
-                                              title: "Someone picked up your \(alert.foodName)",
-                                              body: "Tag \(alert.tagMinor) was held by another resident at \(alert.whenText).")
+                                              title: alert.isTakenFree ? "Your free \(alert.foodName) found a home" : "Someone picked up your \(alert.foodName)",
+                                              body: alert.isTakenFree ? "Taken at \(alert.whenText). Thanks for sharing!" : "Tag \(alert.tagMinor) was held by another resident at \(alert.whenText).")
                 }
             }
         }

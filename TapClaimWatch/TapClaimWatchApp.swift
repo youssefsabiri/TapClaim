@@ -78,7 +78,8 @@ struct WatchMainView: View {
             if phase == .active { startAll() } else { stopAll() }
         }
         .onReceive(everySecond) { _ in
-            theftGuard.evaluate(beacons: scanner.beacons, claims: claims.claims, me: session.userId)
+            theftGuard.evaluate(beacons: scanner.beacons, claims: claims.claims, me: session.userId,
+                                sharedWithMe: claims.sharedWithMe)
         }
         .onChange(of: claims.alerts) { _, _ in
             if !claims.takeUnannouncedAlerts().isEmpty {

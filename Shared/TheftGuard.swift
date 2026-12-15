@@ -35,13 +35,14 @@ final class TheftGuard: ObservableObject {
     private let allowedGap: TimeInterval = 2.5
 
     /// Run once per second.
-    func evaluate(beacons: [DetectedBeacon], claims: [Int: Claim], me: UUID?) {
+    func evaluate(beacons: [DetectedBeacon], claims: [Int: Claim], me: UUID?, sharedWithMe: Set<Int> = []) {
         guard let me else { return }
         let now = Date()
 
         for beacon in beacons {
             let m = beacon.minor
-            guard let claim = claims[m], claim.ownerId != me else {
+            // Mine, shared with me, or offered free → never a nudge.
+            guard let claim = claims[m], claim.ownerId != me, !sharedWithMe.contains(m), !claim.isFree else {
                 forget(m)
                 continue
             }

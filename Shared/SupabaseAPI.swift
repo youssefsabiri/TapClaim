@@ -214,7 +214,7 @@ final class SupabaseAPI {
 
     func fetchClaims() async throws -> [Claim] {
         let data = try await request("GET", "rest/v1/claims",
-                                     query: [URLQueryItem(name: "select", value: "tag_minor,owner_id,food_name,expiry_date,claimed_at"),
+                                     query: [URLQueryItem(name: "select", value: "tag_minor,owner_id,food_name,expiry_date,claimed_at,is_free"),
                                              URLQueryItem(name: "order", value: "tag_minor")])
         return try decoder.decode([Claim].self, from: data)
     }
@@ -243,9 +243,9 @@ final class SupabaseAPI {
 
     func deleteClaim(minor: Int) async throws {
         guard let uid = userId else { throw APIError.signedOut }
+        _ = uid   // the database only lets the owner or a co-owner delete (row-level security)
         _ = try await request("DELETE", "rest/v1/claims",
-                              query: [URLQueryItem(name: "tag_minor", value: "eq.\(minor)"),
-                                      URLQueryItem(name: "owner_id", value: "eq.\(uid.uuidString)")])
+                              query: [URLQueryItem(name: "tag_minor", value: "eq.\(minor)")])
     }
 
     // MARK: - Pickup alerts
@@ -265,7 +265,7 @@ final class SupabaseAPI {
         let data = try await request("GET", "rest/v1/claim_alerts",
                                      query: [URLQueryItem(name: "owner_id", value: "eq.\(uid.uuidString)"),
                                              URLQueryItem(name: "seen", value: "eq.false"),
-                                             URLQueryItem(name: "select", value: "id,tag_minor,food_name,created_at"),
+                                             URLQueryItem(name: "select", value: "id,tag_minor,food_name,created_at,kind"),
                                              URLQueryItem(name: "order", value: "created_at.desc"),
                                              URLQueryItem(name: "limit", value: "20")])
         return try decoder.decode([ClaimAlert].self, from: data)
@@ -279,6 +279,59 @@ final class SupabaseAPI {
                               query: [URLQueryItem(name: "id", value: "in.(\(list))")],
                               body: try encoder.encode(Body(seen: true)),
                               prefer: "return=minimal")
+    }
+
+    // MARK: - Shared items
+
+    /// Co-owner rows the database lets this user see: items shared with me + people I shared with.
+    func fetchShares() async throws -> [ClaimShare] {
+        let data = try await request("GET", "rest/v1/claim_shares",
+                                     query: [URLQueryItem(name: "select", value: "tag_minor,user_id,display_name")])
+        return try decoder.decode([ClaimShare].self, from: data)
+    }
+
+    /// Owner shares a tag with a housemate by phone number. Returns the housemate's name.
+    func shareClaim(minor: Int, phone: String) async throws -> String {
+        struct Body: Encodable { let pTag: Int; let pPhone: String }
+        let data = try await request("POST", "rest/v1/rpc/share_claim",
+                                     body: try encoder.encode(Body(pTag: minor, pPhone: phone)))
+        return (try? decoder.decode(String.self, from: data)) ?? "your housemate"
+    }
+
+    // MARK: - Free to take
+
+    func setFree(minor: Int, free: Bool) async throws {
+        struct Body: Encodable { let isFree: Bool }
+        _ = try await request("PATCH", "rest/v1/claims",
+                              query: [URLQueryItem(name: "tag_minor", value: "eq.\(minor)")],
+                              body: try encoder.encode(Body(isFree: free)),
+                              prefer: "return=minimal")
+    }
+
+    /// Take food someone offered. Returns the food name.
+    func takeFree(minor: Int) async throws -> String {
+        struct Body: Encodable { let pTag: Int }
+        let data = try await request("POST", "rest/v1/rpc/take_free_item",
+                                     body: try encoder.encode(Body(pTag: minor)))
+        return (try? decoder.decode(String.self, from: data)) ?? "the food"
+    }
+
+    // MARK: - Food log (private weekly summary)
+
+    func logFood(name: String, outcome: FoodOutcome, expiry: String?) async throws {
+        struct Body: Encodable { let foodName: String; let outcome: FoodOutcome; let expiryDate: String? }
+        _ = try await request("POST", "rest/v1/food_log",
+                              body: try encoder.encode(Body(foodName: name, outcome: outcome, expiryDate: expiry)),
+                              prefer: "return=minimal")
+    }
+
+    func fetchFoodLog(since: Date) async throws -> [FoodLogEntry] {
+        let iso = ISO8601DateFormatter().string(from: since)
+        let data = try await request("GET", "rest/v1/food_log",
+                                     query: [URLQueryItem(name: "select", value: "id,food_name,outcome,logged_at"),
+                                             URLQueryItem(name: "logged_at", value: "gte.\(iso)"),
+                                             URLQueryItem(name: "order", value: "logged_at.desc")])
+        return try decoder.decode([FoodLogEntry].self, from: data)
     }
 
     // MARK: - HTTP

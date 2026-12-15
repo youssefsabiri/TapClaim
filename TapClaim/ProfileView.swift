@@ -38,6 +38,8 @@ struct ProfileView: View {
                         stat("\(mine.filter { $0.daysLeft <= 1 }.count)", "Eat soon", "clock.fill")
                     }
 
+                    WeeklySummaryCard()
+
                     Button { editingReminders = true } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "bell.badge.fill")
@@ -182,5 +184,131 @@ struct ConnectWatchSheet: View {
             self.error = error.localizedDescription
         }
         busy = false
+    }
+}
+
+
+// MARK: - Weekly waste and savings summary (private, no penalties)
+
+struct WeeklySummaryCard: View {
+    @EnvironmentObject private var claims: ClaimStore
+    @State private var entries: [FoodLogEntry] = []
+    @State private var loaded = false
+
+    /// Rough value of one item of dorm food, for the "kept out of the bin" estimate.
+    private let yuanPerItem = 15
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("This week", systemImage: "leaf.fill")
+                    .font(.headline)
+                    .foregroundStyle(Color.tsinghuaDeep)
+                Spacer()
+                Text("Only you see this")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            HStack(spacing: 10) {
+                tile("\(count(.eaten, in: thisWeek))", "Eaten", Color.fresh)
+                tile("\(count(.shared, in: thisWeek))", "Shared", Color.mine)
+                tile("\(count(.wasted, in: thisWeek))", "Wasted", Color.orange)
+            }
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(Color.primary)
+            let saved = count(.eaten, in: thisWeek) + count(.shared, in: thisWeek)
+            if saved > 0 {
+                Text("≈ ¥\(saved * yuanPerItem) of food kept out of the bin (rough estimate, ¥\(yuanPerItem) per item)")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            if !lastFourWeeks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(Color.secondary)
+                    ForEach(lastFourWeeks, id: \.label) { week in
+                        HStack(spacing: 8) {
+                            Text(week.label).font(.caption).frame(width: 64, alignment: .leading)
+                            GeometryReader { geo in
+                                let total = max(1, week.eaten + week.shared + week.wasted)
+                                HStack(spacing: 1) {
+                                    Rectangle().fill(Color.fresh).frame(width: geo.size.width * CGFloat(week.eaten) / CGFloat(maxWeekTotal))
+                                    Rectangle().fill(Color.mine).frame(width: geo.size.width * CGFloat(week.shared) / CGFloat(maxWeekTotal))
+                                    Rectangle().fill(Color.orange).frame(width: geo.size.width * CGFloat(week.wasted) / CGFloat(maxWeekTotal))
+                                }
+                                .clipShape(Capsule())
+                                .opacity(total > 0 ? 1 : 0.3)
+                            }
+                            .frame(height: 10)
+                            Text("\(week.eaten + week.shared)/\(week.eaten + week.shared + week.wasted)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(Color.secondary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                    }
+                    Text("Green eaten · blue shared · orange wasted. Numbers = used / total.")
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                }
+            }
+        }
+        .card()
+        .task { await load() }
+        .onChange(of: claims.claims) { _, _ in Task { await load() } }
+    }
+
+    private func tile(_ value: String, _ label: String, _ color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.system(.title, design: .rounded).weight(.heavy)).foregroundStyle(color)
+            Text(label).font(.caption).foregroundStyle(Color.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: Numbers
+
+    private var weekStart: Date {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .current
+        return calendar.dateInterval(of: .weekOfYear, for: Date())?.start ?? Calendar.current.startOfDay(for: Date())
+    }
+
+    private var thisWeek: [FoodLogEntry] { entries.filter { $0.date >= weekStart } }
+
+    private func count(_ outcome: FoodOutcome, in list: [FoodLogEntry]) -> Int {
+        list.filter { $0.outcome == outcome }.count
+    }
+
+    private struct Week { let label: String; let eaten: Int; let shared: Int; let wasted: Int }
+
+    private var lastFourWeeks: [Week] {
+        guard loaded, !entries.isEmpty else { return [] }
+        return (0..<4).map { offset in
+            let start = Calendar.current.date(byAdding: .day, value: -7 * offset, to: weekStart) ?? weekStart
+            let end = Calendar.current.date(byAdding: .day, value: 7, to: start) ?? start
+            let list = entries.filter { $0.date >= start && $0.date < end }
+            let label = offset == 0 ? "This week" : start.formatted(.dateTime.day().month(.abbreviated))
+            return Week(label: label, eaten: count(.eaten, in: list), shared: count(.shared, in: list), wasted: count(.wasted, in: list))
+        }
+    }
+
+    private var maxWeekTotal: Int {
+        max(1, lastFourWeeks.map { $0.eaten + $0.shared + $0.wasted }.max() ?? 1)
+    }
+
+    private var message: String {
+        let eaten = count(.eaten, in: thisWeek), shared = count(.shared, in: thisWeek), wasted = count(.wasted, in: thisWeek)
+        if eaten + shared + wasted == 0 { return "Nothing untagged yet this week. Your summary fills in as you eat, share or clear food." }
+        if wasted == 0 { return "Nothing wasted this week. Nice work!" }
+        if shared == 0 { return "\(wasted) item\(wasted == 1 ? "" : "s") went to waste. Offering food to your floor before it expires can help." }
+        return "\(wasted) item\(wasted == 1 ? "" : "s") went to waste. Earlier reminders (Expiry reminders below) may help."
+    }
+
+    private func load() async {
+        let since = Calendar.current.date(byAdding: .day, value: -28, to: weekStart) ?? weekStart
+        entries = await claims.foodLog(since: since)
+        loaded = true
     }
 }

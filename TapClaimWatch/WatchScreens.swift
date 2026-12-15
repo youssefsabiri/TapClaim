@@ -45,7 +45,7 @@ struct NearbyScreen: View {
     @ViewBuilder
     private func row(for beacon: DetectedBeacon) -> some View {
         let claim = claims.claim(for: beacon.minor)
-        let mine = claim != nil && claim?.ownerId == session.userId
+        let mine = claim.map { claims.isMine($0, session.userId) } ?? false
         let content = WatchTagRow(beacon: beacon, claim: claim, isMine: mine, isNearest: beacon.minor == nearestMinor)
 
         if claim == nil {
@@ -240,7 +240,7 @@ struct MyFoodScreen: View {
                             Label("Picked up", systemImage: "hand.raised.fill")
                                 .font(.footnote.weight(.bold))
                             ForEach(claims.alerts.prefix(3)) { alert in
-                                Text("\(alert.foodName) · \(alert.whenText)")
+                                Text(alert.isTakenFree ? "\(alert.foodName) taken (free) · \(alert.whenText)" : "\(alert.foodName) · \(alert.whenText)")
                                     .font(.system(size: 11))
                             }
                             Text("Tap to dismiss").font(.system(size: 10)).opacity(0.8)

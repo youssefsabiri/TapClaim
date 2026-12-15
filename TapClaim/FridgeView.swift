@@ -4,6 +4,8 @@
 //  • Available → tap to claim
 //  • Yours (blue) → one-tap Untag next to the signal
 //  • Someone else's → greyed out: food + expiry only, never the owner's name
+//  • Offered free by someone → green "Free to take" with a Take button
+//  Above the tags: "Free on your floor" lists all food offered to everyone.
 //
 
 import SwiftUI
@@ -17,6 +19,8 @@ struct FridgeView: View {
     @State private var claimTarget: TagRef?
     @State private var untagTarget: Claim?
     @State private var actionError: String?
+    @State private var takeTarget: Claim?
+    @State private var takenMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -24,6 +28,14 @@ struct FridgeView: View {
                 VStack(spacing: 16) {
                     hero
                     PickupAlertBanner()
+
+                    let free = claims.freeItems(for: session.userId)
+                    if !free.isEmpty {
+                        SectionTitle(text: "Free on your floor")
+                        ForEach(free) { claim in
+                            FreeItemCard(claim: claim) { takeTarget = claim }
+                        }
+                    }
 
                     if let problem = scanner.problem {
                         problemCard(problem)
@@ -35,12 +47,14 @@ struct FridgeView: View {
                         searchingCard
                     } else {
                         ForEach(scanner.beacons) { beacon in
+                            let claim = claims.claim(for: beacon.minor)
                             TagCard(beacon: beacon,
-                                    claim: claims.claim(for: beacon.minor),
-                                    me: session.userId,
+                                    claim: claim,
+                                    isMine: claim.map { claims.isMine($0, session.userId) } ?? false,
                                     isNearest: beacon.minor == nearestMinor,
                                     onClaim: { claimTarget = TagRef(minor: beacon.minor) },
-                                    onUntag: { untagTarget = claims.claim(for: beacon.minor) })
+                                    onUntag: { untagTarget = claim },
+                                    onTake: { takeTarget = claim })
                         }
                         Text("Tip: hold your phone right next to a tag – it's marked NEAREST.")
                             .font(.footnote)
@@ -58,6 +72,28 @@ struct FridgeView: View {
                 ClaimSheet(minor: target.minor)
             }
             .untagConfirmation(target: $untagTarget, error: $actionError)
+            .alert("Take \(takeTarget?.foodName ?? "this")?",
+                   isPresented: Binding(get: { takeTarget != nil }, set: { if !$0 { takeTarget = nil } }),
+                   presenting: takeTarget) { claim in
+                Button("Take it") { Task { await take(claim) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { claim in
+                Text("It's free to take from Tag \(claim.tagMinor). The owner will be thanked, and the tag becomes available again.")
+            }
+            .alert("Enjoy!", isPresented: Binding(get: { takenMessage != nil }, set: { if !$0 { takenMessage = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(takenMessage ?? "")
+            }
+        }
+    }
+
+    private func take(_ claim: Claim) async {
+        do {
+            let name = try await claims.takeFree(minor: claim.tagMinor)
+            takenMessage = "\(name) is yours. Please remove the tag from the box and put it back for others."
+        } catch {
+            actionError = error.localizedDescription
         }
     }
 
@@ -133,13 +169,14 @@ struct FridgeView: View {
 struct TagCard: View {
     let beacon: DetectedBeacon
     let claim: Claim?
-    let me: UUID?
+    let isMine: Bool
     let isNearest: Bool
     let onClaim: () -> Void
     let onUntag: () -> Void
+    let onTake: () -> Void
 
-    private var isMine: Bool { claim != nil && claim?.ownerId == me }
-    private var isOthers: Bool { claim != nil && !isMine }
+    private var isFreeForMe: Bool { claim?.isFree == true && !isMine }
+    private var isOthers: Bool { claim != nil && !isMine && !isFreeForMe }
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -161,21 +198,15 @@ struct TagCard: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Color.secondary)
                 if isMine {
-                    Button(action: onUntag) {
-                        Label("Untag", systemImage: "tag.slash.fill")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.tsinghua, in: Capsule())
-                            .foregroundStyle(Color.white)
-                    }
-                    .buttonStyle(.plain)
+                    smallButton("Untag", icon: "tag.slash.fill", color: .tsinghua, action: onUntag)
+                } else if isFreeForMe {
+                    smallButton("Take", icon: "gift.fill", color: .fresh, action: onTake)
                 }
             }
         }
         .card()
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .stroke(isMine ? Color.mine.opacity(0.5) : Color.clear, lineWidth: 1.5))
+            .stroke(isMine ? Color.mine.opacity(0.5) : (isFreeForMe ? Color.fresh.opacity(0.6) : Color.clear), lineWidth: 1.5))
         .opacity(isOthers ? 0.6 : (beacon.isStale ? 0.75 : 1))
         .contentShape(Rectangle())
         .onTapGesture {
@@ -184,12 +215,33 @@ struct TagCard: View {
         .animation(.snappy, value: claim)
     }
 
+    private func smallButton(_ title: String, icon: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(color, in: Capsule())
+                .foregroundStyle(Color.white)
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private var status: some View {
         if let claim {
             if isMine {
                 HStack(spacing: 6) {
                     Pill(text: "YOURS", color: .mine)
+                    Text(claim.foodName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    ExpiryPill(claim: claim)
+                    if claim.isFree { Pill(text: "OFFERED FREE", color: .fresh, filled: false) }
+                }
+            } else if isFreeForMe {
+                HStack(spacing: 6) {
+                    Pill(text: "FREE TO TAKE", color: .fresh)
                     Text(claim.foodName).font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
                 ExpiryPill(claim: claim)
@@ -211,12 +263,44 @@ struct TagCard: View {
     }
 }
 
+/// Food someone offered to the whole floor (shown whether or not the tag is nearby).
+struct FreeItemCard: View {
+    let claim: Claim
+    let onTake: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "gift.fill")
+                .font(.title3)
+                .foregroundStyle(Color.white)
+                .frame(width: 46, height: 46)
+                .background(Color.fresh, in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(claim.foodName).font(.headline).lineLimit(1)
+                Text("Tag \(claim.tagMinor) · \(claim.expiryText.lowercased())")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            Spacer()
+            Button("Take", action: onTake)
+                .font(.subheadline.weight(.bold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.fresh, in: Capsule())
+                .foregroundStyle(Color.white)
+                .buttonStyle(.plain)
+        }
+        .card()
+    }
+}
+
 struct TagRef: Identifiable, Hashable {
     let minor: Int
     var id: Int { minor }
 }
 
 // MARK: - Untag confirmation (shared by Fridge and My Food)
+// One tap on Untag → one choice: eaten or thrown away (kept private, for the weekly summary).
 
 private struct UntagConfirmation: ViewModifier {
     @Binding var target: Claim?
@@ -225,18 +309,20 @@ private struct UntagConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Untag \(target?.foodName ?? "this item")?",
-                   isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
-                   presenting: target) { claim in
-                Button("Untag", role: .destructive) {
-                    Task {
-                        do { try await claims.untag(minor: claim.tagMinor) }
-                        catch { self.error = error.localizedDescription }
-                    }
+            .confirmationDialog("Untag \(target?.foodName ?? "this item")?",
+                                isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
+                                titleVisibility: .visible,
+                                presenting: target) { claim in
+                if claim.isExpired {
+                    Button("I threw it away") { untag(claim, .wasted) }
+                    Button("I ate it") { untag(claim, .eaten) }
+                } else {
+                    Button("I ate it") { untag(claim, .eaten) }
+                    Button("I threw it away") { untag(claim, .wasted) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { claim in
-                Text("Tag \(claim.tagMinor) goes back to the shared pool so others can use it.")
+                Text("Tag \(claim.tagMinor) goes back to the shared pool. Your answer only feeds your private weekly summary.")
             }
             .alert("Something went wrong",
                    isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -244,6 +330,13 @@ private struct UntagConfirmation: ViewModifier {
             } message: {
                 Text(error ?? "")
             }
+    }
+
+    private func untag(_ claim: Claim, _ outcome: FoodOutcome) {
+        Task {
+            do { try await claims.untag(minor: claim.tagMinor, outcome: outcome) }
+            catch { self.error = error.localizedDescription }
+        }
     }
 }
 
@@ -261,11 +354,11 @@ struct PickupAlertBanner: View {
     var body: some View {
         if !claims.alerts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Someone handled your food", systemImage: "hand.raised.fill")
+                Label("Updates on your food", systemImage: "bell.badge.fill")
                     .font(.headline)
                     .foregroundStyle(Color.white)
                 ForEach(claims.alerts.prefix(4)) { alert in
-                    Text("• \(alert.foodName) (Tag \(alert.tagMinor)) was picked up at \(alert.whenText)")
+                    Text("• \(alert.message)")
                         .font(.subheadline)
                         .foregroundStyle(Color.white.opacity(0.95))
                 }

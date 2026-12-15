@@ -48,6 +48,8 @@ struct Claim: Codable, Identifiable, Equatable {
     /// "yyyy-MM-dd"
     var expiryDate: String
     var claimedAt: String?
+    /// Offered to the floor: anyone may take it.
+    var isFree: Bool = false
 
     var expiry: Date { DayFormat.date(from: expiryDate) ?? Date() }
 
@@ -117,6 +119,16 @@ struct ClaimAlert: Codable, Identifiable, Equatable {
     let tagMinor: Int
     let foodName: String
     let createdAt: String
+    /// "pickup" (someone held it) or "taken_free" (someone took food you offered).
+    var kind: String = "pickup"
+
+    var isTakenFree: Bool { kind == "taken_free" }
+
+    var message: String {
+        isTakenFree
+            ? "Someone took your free \(foodName) at \(whenText). Thanks for sharing!"
+            : "\(foodName) (Tag \(tagMinor)) was picked up at \(whenText)"
+    }
 
     var date: Date { TimestampFormat.date(from: createdAt) ?? Date() }
 
@@ -135,6 +147,27 @@ enum TimestampFormat {
         let withoutFraction = string.replacingOccurrences(of: "\\.\\d+", with: "", options: .regularExpression)
         return plain.date(from: withoutFraction)
     }
+}
+
+/// A co-owner of a shared item. Visible only to that co-owner and to the item's owner.
+struct ClaimShare: Codable, Equatable {
+    let tagMinor: Int
+    let userId: UUID
+    let displayName: String?
+}
+
+/// What happened to a food when it was untagged (private, for the weekly summary).
+enum FoodOutcome: String, Codable {
+    case eaten, wasted, shared
+}
+
+struct FoodLogEntry: Codable, Identifiable, Equatable {
+    let id: Int
+    let foodName: String
+    let outcome: FoodOutcome
+    let loggedAt: String
+
+    var date: Date { TimestampFormat.date(from: loggedAt) ?? Date() }
 }
 
 // MARK: - Date helpers
