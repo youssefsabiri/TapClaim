@@ -17,6 +17,7 @@ struct MyFoodView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
+                    PickupAlertBanner()
                     if mine.isEmpty {
                         emptyState
                     } else {

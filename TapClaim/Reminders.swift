@@ -73,6 +73,16 @@ enum Reminders {
         }
     }
 
+    /// Show a notification right away (used for "someone picked up your food").
+    static func notifyNow(id: String, title: String, body: String) async {
+        let center = UNUserNotificationCenter.current()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        try? await center.add(UNNotificationRequest(identifier: "\(prefix)now.\(id)", content: content, trigger: nil))
+    }
+
     private static func add(_ center: UNUserNotificationCenter, id: String, title: String, body: String, at date: Date) async {
         let content = UNMutableNotificationContent()
         content.title = title

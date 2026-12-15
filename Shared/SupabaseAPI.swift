@@ -248,6 +248,39 @@ final class SupabaseAPI {
                                       URLQueryItem(name: "owner_id", value: "eq.\(uid.uuidString)")])
     }
 
+    // MARK: - Pickup alerts
+
+    /// Tell the owner (privately) that this phone/watch held their item.
+    func reportPickup(of claim: Claim) async throws {
+        struct Body: Encodable { let tagMinor: Int; let ownerId: UUID; let foodName: String }
+        _ = try await request("POST", "rest/v1/claim_alerts",
+                              body: try encoder.encode(Body(tagMinor: claim.tagMinor,
+                                                            ownerId: claim.ownerId,
+                                                            foodName: claim.foodName)),
+                              prefer: "return=minimal")
+    }
+
+    func fetchUnseenAlerts() async throws -> [ClaimAlert] {
+        guard let uid = userId else { throw APIError.signedOut }
+        let data = try await request("GET", "rest/v1/claim_alerts",
+                                     query: [URLQueryItem(name: "owner_id", value: "eq.\(uid.uuidString)"),
+                                             URLQueryItem(name: "seen", value: "eq.false"),
+                                             URLQueryItem(name: "select", value: "id,tag_minor,food_name,created_at"),
+                                             URLQueryItem(name: "order", value: "created_at.desc"),
+                                             URLQueryItem(name: "limit", value: "20")])
+        return try decoder.decode([ClaimAlert].self, from: data)
+    }
+
+    func markAlertsSeen(ids: [Int]) async throws {
+        guard !ids.isEmpty else { return }
+        struct Body: Encodable { let seen: Bool }
+        let list = ids.map(String.init).joined(separator: ",")
+        _ = try await request("PATCH", "rest/v1/claim_alerts",
+                              query: [URLQueryItem(name: "id", value: "in.(\(list))")],
+                              body: try encoder.encode(Body(seen: true)),
+                              prefer: "return=minimal")
+    }
+
     // MARK: - HTTP
 
     private func request(_ method: String,

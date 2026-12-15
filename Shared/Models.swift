@@ -111,6 +111,32 @@ struct DetectedBeacon: Identifiable, Equatable {
     }
 }
 
+/// "Someone picked up your food" – only the owner can read these.
+struct ClaimAlert: Codable, Identifiable, Equatable {
+    let id: Int
+    let tagMinor: Int
+    let foodName: String
+    let createdAt: String
+
+    var date: Date { TimestampFormat.date(from: createdAt) ?? Date() }
+
+    var whenText: String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+}
+
+enum TimestampFormat {
+    /// Parses Postgres timestamps like 2026-12-15T15:30:12.123456+00:00
+    static func date(from string: String) -> Date? {
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        let withoutFraction = string.replacingOccurrences(of: "\\.\\d+", with: "", options: .regularExpression)
+        return plain.date(from: withoutFraction)
+    }
+}
+
 // MARK: - Date helpers
 
 enum DayFormat {

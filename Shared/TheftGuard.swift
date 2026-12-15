@@ -1,11 +1,11 @@
 //
 //  TheftGuard.swift
-//  Theft warning: if this phone stays within ~2 m (signal ≥ -68 dBm) of SOMEONE ELSE's
-//  tag for 10 seconds without interruption, show "This food belongs to someone else".
-//  It never reveals the owner's name. Each tag warns once per approach: it re-arms
-//  after the phone has moved away.
+//  "Picked up" check: if this phone/watch stays within ~30–40 cm (signal ≥ -46 dBm) of
+//  SOMEONE ELSE's tag for 3 seconds, it's probably in their hand. Then:
+//   • this device gives a gentle nudge ("this belongs to another resident"),
+//   • the owner is told privately that their item was picked up (no names either way).
+//  Standing near the fridge no longer counts. Each tag nudges once per approach.
 //
-
 import Foundation
 #if os(watchOS)
 import WatchKit
@@ -22,6 +22,8 @@ struct TheftWarning: Identifiable {
 @MainActor
 final class TheftGuard: ObservableObject {
     @Published var warning: TheftWarning?
+    /// Called once per pickup so the owner can be told (privately).
+    var onPickup: ((Claim) -> Void)?
 
     /// When the phone first came close to each tag (continuous streak).
     private var closeSince: [Int: Date] = [:]
@@ -64,6 +66,7 @@ final class TheftGuard: ObservableObject {
                warning == nil {
                 warned.insert(m)
                 warning = TheftWarning(minor: m, foodName: claim.foodName)
+                onPickup?(claim)
                 #if os(watchOS)
                 WKInterfaceDevice.current().play(.notification)
                 #else

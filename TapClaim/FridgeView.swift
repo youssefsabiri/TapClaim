@@ -23,6 +23,7 @@ struct FridgeView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     hero
+                    PickupAlertBanner()
 
                     if let problem = scanner.problem {
                         problemCard(problem)
@@ -249,5 +250,36 @@ private struct UntagConfirmation: ViewModifier {
 extension View {
     func untagConfirmation(target: Binding<Claim?>, error: Binding<String?>) -> some View {
         modifier(UntagConfirmation(target: target, error: error))
+    }
+}
+
+// MARK: - "Someone picked up your food" banner (owner only)
+
+struct PickupAlertBanner: View {
+    @EnvironmentObject private var claims: ClaimStore
+
+    var body: some View {
+        if !claims.alerts.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Someone handled your food", systemImage: "hand.raised.fill")
+                    .font(.headline)
+                    .foregroundStyle(Color.white)
+                ForEach(claims.alerts.prefix(4)) { alert in
+                    Text("• \(alert.foodName) (Tag \(alert.tagMinor)) was picked up at \(alert.whenText)")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.white.opacity(0.95))
+                }
+                Button("Got it") { Task { await claims.dismissAlerts() } }
+                    .font(.subheadline.weight(.bold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Color.white, in: Capsule())
+                    .foregroundStyle(Color.orange)
+                    .buttonStyle(.plain)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
     }
 }

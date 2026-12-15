@@ -34,11 +34,14 @@ enum AppConfig {
         pow(10, (rssiAtOneMetre - rssi) / (10 * pathLossExponent))
     }
 
-    // MARK: Theft warning
-    /// Someone else's tag must be at least this strong (≈ within 2 m)...
-    static let theftRSSI = -68.0
-    /// ...without interruption for this long before the warning appears.
-    static let theftSeconds: TimeInterval = 10
+    // MARK: "Picked up" check (theft nudge)
+    // Being NEAR the fridge is normal; HOLDING someone's food is what matters.
+    // Our fridge test: -39 dBm ≈ 10 cm, -52 dBm ≈ 70 cm. So ≥ -46 dBm ≈ within 30–40 cm,
+    // i.e. the item is in your hand or you're reaching right to it.
+    /// Someone else's tag must be at least this strong...
+    static let theftRSSI = -46.0
+    /// ...without interruption for this long.
+    static let theftSeconds: TimeInterval = 3
 
     // MARK: Sync & reminders
     /// How often the app re-downloads claims while open (seconds).

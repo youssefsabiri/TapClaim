@@ -120,7 +120,7 @@ struct WatchTagRow: View {
     }
 }
 
-// MARK: - Claim (dictation / Scribble + quick dates)
+// MARK: - Claim by voice (watch dictation) with quick-date fallback
 
 struct WatchClaimView: View {
     let minor: Int
@@ -128,7 +128,10 @@ struct WatchClaimView: View {
     @EnvironmentObject private var claims: ClaimStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var foodName = ""
+    /// What the user dictated (or scribbled / typed) in the system input sheet.
+    @State private var spoken = ""
+    @State private var food = ""
+    @State private var expiry: Date?
     @State private var busy = false
     @State private var error: String?
 
@@ -137,18 +140,56 @@ struct WatchClaimView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
-                TextField("Food name", text: $foodName)
-
-                Text(foodName.isEmpty ? "Tap above to dictate or scribble" : "When does it expire?")
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)
-
-                ForEach(0..<options.count, id: \.self) { index in
-                    Button(options[index].title) {
-                        Task { await claim(days: options[index].days) }
+                if food.isEmpty {
+                    // Tapping this opens the watch's dictation (Scribble and keyboard are there too).
+                    TextField("🎤 Say food & date", text: $spoken)
+                        .onChange(of: spoken) { _, newValue in
+                            if !newValue.isEmpty { applySpoken() }
+                        }
+                    Text(spoken.isEmpty
+                         ? "e.g. “Yogurt, expires Friday”"
+                         : "Didn't catch the food name. Try again.")
+                        .font(.footnote)
+                        .foregroundStyle(spoken.isEmpty ? Color.secondary : Color.orange)
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text(food)
+                        .font(.title3.bold())
+                        .multilineTextAlignment(.center)
+                    if let expiry {
+                        Label(expiry.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)),
+                              systemImage: "calendar")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.tsinghuaLight)
+                        Button {
+                            Task { await claim() }
+                        } label: {
+                            Text("Claim Tag \(minor)").bold()
+                        }
+                        .tint(Color.tsinghua)
+                        .disabled(busy)
+                        Text("Wrong date? Pick one:")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.secondary)
+                    } else {
+                        Text("When does it expire?")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
                     }
-                    .disabled(trimmed.isEmpty || busy)
-                    .tint(Color.tsinghuaLight)
+                    ForEach(0..<options.count, id: \.self) { index in
+                        Button(options[index].title) {
+                            expiry = Calendar.current.date(byAdding: .day, value: options[index].days,
+                                                           to: Calendar.current.startOfDay(for: Date()))
+                        }
+                        .tint(Color.tsinghuaLight)
+                        .disabled(busy)
+                    }
+                    Button("Say again") {
+                        spoken = ""
+                        food = ""
+                        expiry = nil
+                    }
+                    .font(.footnote)
                 }
 
                 if busy { ProgressView() }
@@ -160,14 +201,18 @@ struct WatchClaimView: View {
         .navigationTitle("Tag \(minor)")
     }
 
-    private var trimmed: String { foodName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func applySpoken() {
+        let result = ClaimParser.parse(spoken)
+        food = result.food ?? ""
+        expiry = result.date
+    }
 
-    private func claim(days: Int) async {
+    private func claim() async {
+        guard let expiry, !food.isEmpty else { return }
         busy = true
         error = nil
-        let expiry = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()
         do {
-            try await claims.claim(minor: minor, foodName: trimmed, expiry: expiry)
+            try await claims.claim(minor: minor, foodName: food, expiry: expiry)
             dismiss()
         } catch {
             self.error = error.localizedDescription
@@ -187,6 +232,22 @@ struct MyFoodScreen: View {
         NavigationStack {
             List {
                 let mine = claims.mine(session.userId)
+                if !claims.alerts.isEmpty {
+                    Button {
+                        Task { await claims.dismissAlerts() }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Picked up", systemImage: "hand.raised.fill")
+                                .font(.footnote.weight(.bold))
+                            ForEach(claims.alerts.prefix(3)) { alert in
+                                Text("\(alert.foodName) · \(alert.whenText)")
+                                    .font(.system(size: 11))
+                            }
+                            Text("Tap to dismiss").font(.system(size: 10)).opacity(0.8)
+                        }
+                    }
+                    .listRowBackground(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.85)))
+                }
                 if mine.isEmpty {
                     Text("Nothing claimed yet. Claim a tag on the Nearby screen.")
                         .font(.footnote)

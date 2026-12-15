@@ -357,6 +357,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = TapClaim;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "TapClaim listens when you tap the microphone so you can say the food name and expiry date.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "TapClaim turns what you say into the food name and expiry date when you claim a tag.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "TapClaim uses your location to detect the Bluetooth tags (iBeacons) on food in the shared fridge.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -386,6 +388,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = TapClaim;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "TapClaim listens when you tap the microphone so you can say the food name and expiry date.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "TapClaim turns what you say into the food name and expiry date when you claim a tag.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "TapClaim uses your location to detect the Bluetooth tags (iBeacons) on food in the shared fridge.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

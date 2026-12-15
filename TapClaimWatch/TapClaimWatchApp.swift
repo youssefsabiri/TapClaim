@@ -6,6 +6,7 @@
 
 import SwiftUI
 import Combine
+import WatchKit
 
 @main
 struct TapClaimWatchApp: App {
@@ -79,12 +80,20 @@ struct WatchMainView: View {
         .onReceive(everySecond) { _ in
             theftGuard.evaluate(beacons: scanner.beacons, claims: claims.claims, me: session.userId)
         }
+        .onChange(of: claims.alerts) { _, _ in
+            if !claims.takeUnannouncedAlerts().isEmpty {
+                WKInterfaceDevice.current().play(.notification)
+            }
+        }
         .fullScreenCover(item: $theftGuard.warning) { warning in
             TheftAlertView(warning: warning) { theftGuard.warning = nil }
         }
     }
 
     private func startAll() {
+        theftGuard.onPickup = { [claims] claim in
+            Task { await claims.reportPickup(claim) }
+        }
         scanner.start()
         claims.startSyncing()
         Task { await session.loadProfile() }
@@ -107,9 +116,9 @@ struct TheftAlertView: View {
                 Image(systemName: "hand.raised.fill")
                     .font(.system(size: 34))
                     .foregroundStyle(Color.red)
-                Text("Not yours!")
+                Text("Someone else's")
                     .font(.title3.bold())
-                Text("\"\(warning.foodName)\" on Tag \(warning.minor) belongs to another resident.")
+                Text("\"\(warning.foodName)\" on Tag \(warning.minor) belongs to another resident. Its owner will see it was picked up.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                 Button("I'll put it back", action: onDismiss)

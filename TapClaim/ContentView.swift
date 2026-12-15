@@ -73,6 +73,9 @@ struct MainTabView: View {
         .onAppear {
             scanner.start()
             claims.startSyncing()
+            theftGuard.onPickup = { [claims] claim in
+                Task { await claims.reportPickup(claim) }
+            }
         }
         .onDisappear {
             scanner.stop()
@@ -94,13 +97,23 @@ struct MainTabView: View {
         // Keep this phone's reminders in step with the user's claims and settings.
         .onChange(of: myClaims) { _, _ in Task { await updateReminders() } }
         .onChange(of: session.profile) { _, _ in Task { await updateReminders() } }
-        .alert("This food belongs to someone else!",
+        // Owner side: someone picked up one of my items → notify once.
+        .onChange(of: claims.alerts) { _, _ in
+            for alert in claims.takeUnannouncedAlerts() {
+                Task {
+                    await Reminders.notifyNow(id: "\(alert.id)",
+                                              title: "Someone picked up your \(alert.foodName)",
+                                              body: "Tag \(alert.tagMinor) was held by another resident at \(alert.whenText).")
+                }
+            }
+        }
+        .alert("This belongs to another resident",
                isPresented: Binding(get: { theftGuard.warning != nil },
                                     set: { if !$0 { theftGuard.warning = nil } }),
                presenting: theftGuard.warning) { _ in
             Button("OK, I'll put it back", role: .cancel) { theftGuard.warning = nil }
         } message: { warning in
-            Text("\"\(warning.foodName)\" on Tag \(warning.minor) has been claimed by another resident. Please leave it in the fridge.")
+            Text("\"\(warning.foodName)\" on Tag \(warning.minor) is someone else's food. If you picked it up by mistake, please put it back. Its owner will see that it was picked up.")
         }
     }
 

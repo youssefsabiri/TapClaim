@@ -62,3 +62,24 @@ create policy "everyone reads claims" on public.claims for select to authenticat
 create policy "claim for yourself"    on public.claims for insert to authenticated with check (owner_id = auth.uid());
 create policy "edit own claims"       on public.claims for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 create policy "untag own claims"      on public.claims for delete to authenticated using (owner_id = auth.uid());
+
+-- 3. Pickup alerts: "someone picked up your food". Written by the phone/watch that held the item,
+--    readable only by the item's owner. No names are shown in either direction.
+create table if not exists public.claim_alerts (
+  id          bigint generated always as identity primary key,
+  tag_minor   integer not null,
+  owner_id    uuid not null references public.profiles (id) on delete cascade,
+  food_name   text not null,
+  reporter_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  seen        boolean not null default false
+);
+create index if not exists claim_alerts_owner_idx on public.claim_alerts (owner_id, seen);
+create index if not exists claim_alerts_reporter_idx on public.claim_alerts (reporter_id);
+alter table public.claim_alerts enable row level security;
+create policy "report a pickup of someone else's item" on public.claim_alerts for insert to authenticated
+  with check (reporter_id = (select auth.uid()) and owner_id <> (select auth.uid())
+              and exists (select 1 from public.claims c where c.tag_minor = claim_alerts.tag_minor and c.owner_id = claim_alerts.owner_id));
+create policy "owners read their alerts" on public.claim_alerts for select to authenticated using (owner_id = (select auth.uid()));
+create policy "owners mark alerts seen" on public.claim_alerts for update to authenticated
+  using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()));
