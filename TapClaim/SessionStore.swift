@@ -75,12 +75,14 @@ final class SessionStore: ObservableObject {
     /// If an Apple Watch with TapClaim is paired, log it in too (silently skipped otherwise).
     private func linkWatchIfPossible(phone: String, password: String) async {
         let link = WatchLink.shared
-        guard link.canLink else { return }
+        guard link.canLink, !link.isLinked else { return }  // a watch that is still signed in keeps its account
         try? await link.link(phone: phone, password: password)
     }
 
-    func signOut() async {
-        WatchLink.shared.unlink()
+    /// `keepWatch`: leave the Apple Watch signed in (handy for testing with a second
+    /// account on the iPhone while the watch stays as the first resident).
+    func signOut(keepWatch: Bool = false) async {
+        if !keepWatch { WatchLink.shared.unlink() }
         await api.signOut()
         Reminders.removeAll()
         profile = nil

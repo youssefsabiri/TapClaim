@@ -89,6 +89,11 @@ struct ProfileView: View {
                 Button("Log out", role: .destructive) {
                     Task { await session.signOut() }
                 }
+                if WatchLink.shared.isLinked {
+                    Button("Log out, keep watch signed in") {
+                        Task { await session.signOut(keepWatch: true) }
+                    }
+                }
             } message: {
                 Text("Your claimed food stays claimed. You won't get reminders on this phone until you log in again.")
             }
